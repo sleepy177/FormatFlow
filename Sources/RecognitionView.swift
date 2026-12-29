@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import VisionKit
 import PhotosUI
+import Photos
 import UniformTypeIdentifiers
 
 enum FileCategory: String, CaseIterable {
@@ -39,6 +40,7 @@ struct RecognitionView: View {
     @State private var link = ""
     @State private var status = ""
     @State private var downloading = false
+    @State private var downloaded: URL?
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -74,7 +76,17 @@ struct RecognitionView: View {
                     Divider()
                     Text("链接识别").font(.headline)
                     TextField("粘贴分享链接", text: $link, axis: .vertical).textFieldStyle(.roundedBorder).autocorrectionDisabled()
+                    PasteButton(payloadType: String.self) { values in if let value = values.first { link = value } }
                     Text(platform).foregroundStyle(.secondary)
+                    if let downloaded {
+                        ShareLink(item: downloaded)
+                        Button("保存到相册") {
+                            Task {
+                                do { try await MediaAlbum.save(downloaded); status = "已保存到相册" }
+                                catch { status = error.localizedDescription }
+                            }
+                        }.buttonStyle(.glass)
+                    }
                     Button("保存可下载媒体") { download() }.buttonStyle(.glass).disabled(downloading || link.isEmpty)
                     if downloading { ProgressView() }
                     Text(status).foregroundStyle(.secondary)
@@ -120,7 +132,7 @@ struct RecognitionView: View {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let dest = folder.appendingPathComponent("媒体").appendingPathExtension(ext)
                 try FileManager.default.moveItem(at: temp, to: dest)
-                onResult(dest); status = "已保存到文件"
+                downloaded = dest; onResult(dest); status = "已保存到文件"
             } catch { status = error.localizedDescription }
         }
     }
