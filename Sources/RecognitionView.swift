@@ -42,7 +42,7 @@ struct RecognitionView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: LayoutMetrics.sectionGap) {
                     Button {
                         if VNDocumentCameraViewController.isSupported { scanning = true }
                         else { status = "当前设备不支持文稿扫描" }
@@ -58,14 +58,14 @@ struct RecognitionView: View {
                         }.pickerStyle(.segmented)
                         Image(uiImage: ScanEngine.filtered(pages[0], mode: mode)).resizable().scaledToFit().frame(maxHeight: 240)
                         Text("\(pages.count) 页")
-                        Button("生成 PDF") {
+                        Button {
                             do { onResult(try ScanEngine.pdf(pages, mode: mode)); status = "已保存到文件" }
                             catch { status = error.localizedDescription }
-                        }.buttonStyle(.glass)
-                        Button("识别文字") {
+                        } label: { Text("生成 PDF").frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight) }.buttonStyle(.glass)
+                        Button {
                             do { recognized = try pages.map { try ScanEngine.recognize($0) }.joined(separator: "\n\n") }
                             catch { status = error.localizedDescription }
-                        }.buttonStyle(.glass)
+                        } label: { Text("识别文字").frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight) }.buttonStyle(.glass)
                     }
                     if !recognized.isEmpty {
                         Text(recognized).textSelection(.enabled)
@@ -78,8 +78,8 @@ struct RecognitionView: View {
                     Button("保存可下载媒体") { download() }.buttonStyle(.glass).disabled(downloading || link.isEmpty)
                     if downloading { ProgressView() }
                     Text(status).foregroundStyle(.secondary)
-                }.padding(24).frame(maxWidth: 680).frame(maxWidth: .infinity)
-            }.navigationTitle("识别")
+                }.padding(LayoutMetrics.pageInset).frame(maxWidth: LayoutMetrics.contentWidth).frame(maxWidth: .infinity)
+            }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle("识别")
         }.sheet(isPresented: $scanning) {
             DocumentScanner { result in
                 scanning = false
