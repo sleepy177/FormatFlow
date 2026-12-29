@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import ImageIO
 import AVFoundation
 import PDFKit
+import UIKit
 
 @main struct FormatFlowApp: App {
     var body: some Scene { WindowGroup { Home() } }
@@ -84,7 +85,7 @@ enum Engine {
     static let images = ["jpg","jpeg","png","heic","tiff","bmp","webp","gif"]
     static func routes(_ url: URL) -> [String] {
         let ext = url.pathExtension.lowercased()
-        if images.contains(ext) { return ["jpg","png","heic","tiff"].filter { $0 != ext } }
+        if images.contains(ext) { return ["jpg","png","heic","tiff","pdf"].filter { $0 != ext } }
         if ["mov","mp4","m4v"].contains(ext) { return ["mp4","mov","m4a"].filter { $0 != ext } }
         if ["wav","mp3","aac","m4a","aiff","flac"].contains(ext) { return ext == "m4a" ? [] : ["m4a"] }
         if ext == "pdf" { return ["txt"] }
@@ -96,6 +97,9 @@ enum Engine {
         let dest = folder.appendingPathComponent(url.deletingPathExtension().lastPathComponent).appendingPathExtension(format)
         if StructuredEngine.routes(url.pathExtension.lowercased()).contains(format) {
             try StructuredEngine.convert(url, to: dest)
+        } else if images.contains(url.pathExtension.lowercased()) && format == "pdf" {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) == 1, let image = UIImage(contentsOfFile: url.path) else { throw Failure.unsupported }
+            try PDFTools.imagesToPDF([image], destination: dest)
         } else if images.contains(url.pathExtension.lowercased()) {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   CGImageSourceGetCount(source) == 1,
