@@ -20,20 +20,21 @@ struct Home: View {
         TabView {
             NavigationStack {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
+                    VStack(alignment: .leading, spacing: LayoutMetrics.sectionGap) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: LayoutMetrics.gap)], spacing: LayoutMetrics.gap) {
                             ForEach(FileCategory.allCases, id: \.self) { category in
                                 Button { categoryTypes = category.types; importing = true } label: {
                                     VStack(alignment: .leading, spacing: 12) {
                                         Image(systemName: category.icon)
                                             .font(.title2.weight(.medium))
+                                            .frame(width: LayoutMetrics.iconSize, height: LayoutMetrics.iconSize, alignment: .center)
                                             .accessibilityHidden(true)
                                         Text(category.rawValue).font(.headline)
                                     }
                                     .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-                                    .padding(16)
-                                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-                                    .contentShape(RoundedRectangle(cornerRadius: 20))
+                                    .padding(LayoutMetrics.cardInset)
+                                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: LayoutMetrics.cardShape)
+                                    .contentShape(LayoutMetrics.cardShape)
                                 }.buttonStyle(.plain)
                             }
                         }
@@ -49,7 +50,7 @@ struct Home: View {
                         if busy { ProgressView("正在转换") }
                         if let output { ShareLink(item: output) { Label("导出转换结果", systemImage: "square.and.arrow.up") }.buttonStyle(.glass) }
                         Text(message).foregroundStyle(.secondary)
-                    }.padding(24).frame(maxWidth: 680).frame(maxWidth: .infinity)
+                    }.padding(LayoutMetrics.pageInset).frame(maxWidth: LayoutMetrics.contentWidth).frame(maxWidth: .infinity)
                 }.background(Color(uiColor: .systemGroupedBackground))
                 .navigationTitle("转换")
                 .toolbar {
