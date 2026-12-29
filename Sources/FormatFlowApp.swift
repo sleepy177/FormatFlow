@@ -58,7 +58,9 @@ struct Home: View {
                         if let output { ShareLink(item: output) { Label("导出转换结果", systemImage: "square.and.arrow.up") }.buttonStyle(.glass) }
                         Text(message).foregroundStyle(.secondary)
                     }.padding(LayoutMetrics.pageInset).frame(maxWidth: LayoutMetrics.contentWidth).frame(maxWidth: .infinity)
-                }.background(Color(uiColor: .systemGroupedBackground))
+                }
+                .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+                .background(Color(uiColor: .systemGroupedBackground))
                 .navigationTitle("转换")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -66,7 +68,9 @@ struct Home: View {
                             .accessibilityLabel("导入文件")
                     }
                 }
-            }.tabItem { Label("转换", systemImage: "arrow.trianglehead.clockwise.rotate.90") }
+            }
+            .toolbar(.visible, for: .tabBar)
+            .tabItem { Label("转换", systemImage: "arrow.trianglehead.clockwise.rotate.90") }
             RecognitionView { results.append($0) }.tabItem { Label("识别", systemImage: "viewfinder") }
             NavigationStack {
                 List(results, id: \.self) { url in ShareLink(item: url) { Text(url.lastPathComponent) } }.navigationTitle("文件")
@@ -139,7 +143,8 @@ struct CategoryDetail: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(category.rawValue)
-        .toolbarVisibility(.hidden, for: .tabBar)
+        // Keep the tab bar managed by the parent TabView; hiding it here caused
+        // visibility state to leak after popping the zoom destination.
     }
 }
 enum Engine {
