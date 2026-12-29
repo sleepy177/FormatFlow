@@ -91,7 +91,10 @@ struct RecognitionView: View {
                     if downloading { ProgressView() }
                     Text(status).foregroundStyle(.secondary)
                 }.padding(LayoutMetrics.pageInset).frame(maxWidth: LayoutMetrics.contentWidth).frame(maxWidth: .infinity)
-            }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle("识别")
+            }
+            .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("识别")
         }.sheet(isPresented: $scanning) {
             DocumentScanner { result in
                 scanning = false
