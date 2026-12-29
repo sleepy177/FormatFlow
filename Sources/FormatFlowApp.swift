@@ -1,0 +1,110 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import ImageIO
+import AVFoundation
+import PDFKit
+
+@main struct FormatFlowApp: App {
+    var body: some Scene { WindowGroup { Home() } }
+}
+struct Home: View {
+    @State private var source: URL?
+    @State private var output: URL?
+    @State private var importing = false
+    @State private var busy = false
+    @State private var message = ""
+    var body: some View {
+        TabView {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        Text("让文件自由转换").font(.largeTitle.bold())
+                        Button { importing = true } label: {
+                            Label("导入文件", systemImage: "plus").frame(maxWidth: .infinity).padding()
+                        }.buttonStyle(.glassProminent)
+                        if let source {
+                            Text(source.lastPathComponent).font(.headline)
+                            ForEach(Engine.routes(source), id: \.self) { format in
+                                Button { convert(source, format) } label: {
+                                    HStack { Text(format.uppercased()); Spacer(); Image(systemName: "arrow.right") }.padding()
+                                }.buttonStyle(.glass).disabled(busy)
+                            }
+                            if Engine.routes(source).isEmpty { Text("此格式暂未支持转换").foregroundStyle(.secondary) }
+                        }
+                        if busy { ProgressView("正在转换") }
+                        if let output { ShareLink(item: output) { Label("导出转换结果", systemImage: "square.and.arrow.up") }.buttonStyle(.glass) }
+                        Text(message).foregroundStyle(.secondary)
+                    }.padding(24).frame(maxWidth: 680).frame(maxWidth: .infinity)
+                }.navigationTitle("转换")
+            }.tabItem { Label("转换", systemImage: "arrow.trianglehead.clockwise.rotate.90") }
+            NavigationStack {
+                Form {
+                    Section("支持范围") {
+                        ForEach(["图片","视频","音频","文档","表格","演示文稿","电子书"], id: \.self) { Text($0) }
+                    }
+                    Text("首版仅开放已实现的转换路径，其余格式开发中。")
+                }.navigationTitle("设置")
+            }.tabItem { Label("设置", systemImage: "gearshape") }
+        }.fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+            do {
+                let url = try result.get()
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let local = folder.appendingPathComponent(url.lastPathComponent)
+                try FileManager.default.copyItem(at: url, to: local)
+                source = local; output = nil; message = ""
+            } catch { message = error.localizedDescription }
+        }
+    }
+    func convert(_ url: URL, _ format: String) {
+        busy = true; output = nil; message = ""
+        Task {
+            do { output = try await Engine.convert(url, format); message = "转换完成" }
+            catch { message = error.localizedDescription }
+            busy = false
+        }
+    }
+}
+enum Engine {
+    static let images = ["jpg","jpeg","png","heic","tiff","bmp","webp","gif"]
+    static func routes(_ url: URL) -> [String] {
+        let ext = url.pathExtension.lowercased()
+        if images.contains(ext) { return ["jpg","png","heic","tiff"].filter { $0 != ext } }
+        if ["mov","mp4","m4v"].contains(ext) { return ["mp4","mov","m4a"].filter { $0 != ext } }
+        if ["wav","mp3","aac","m4a","aiff","flac"].contains(ext) { return ext == "m4a" ? [] : ["m4a"] }
+        if ext == "pdf" { return ["txt"] }
+        return []
+    }
+    static func convert(_ url: URL, _ format: String) async throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let dest = folder.appendingPathComponent(url.deletingPathExtension().lastPathComponent).appendingPathExtension(format)
+        if images.contains(url.pathExtension.lowercased()) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  CGImageSourceGetCount(source) == 1,
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let type = UTType(filenameExtension: format),
+                  let writer = CGImageDestinationCreateWithURL(dest as CFURL, type.identifier as CFString, 1, nil) else { throw Failure.unsupported }
+            CGImageDestinationAddImageFromSource(writer, source, 0, nil)
+            guard CGImageDestinationFinalize(writer) else { throw Failure.unsupported }
+            _ = image
+        } else if url.pathExtension.lowercased() == "pdf" {
+            guard let pdf = PDFDocument(url: url), let text = pdf.string, !text.isEmpty else { throw Failure.unsupported }
+            try text.write(to: dest, atomically: true, encoding: .utf8)
+        } else {
+            let asset = AVURLAsset(url: url)
+            let preset = format == "m4a" ? AVAssetExportPresetAppleM4A : AVAssetExportPresetHighestQuality
+            guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { throw Failure.unsupported }
+            let type: AVFileType = format == "m4a" ? .m4a : format == "mov" ? .mov : .mp4
+            guard session.supportedFileTypes.contains(type) else { throw Failure.unsupported }
+            try await session.export(to: dest, as: type)
+        }
+        return dest
+    }
+    enum Failure: LocalizedError {
+        case unsupported
+        var errorDescription: String? { "无法转换此文件，可能包含不支持的编码、动画或扫描内容。" }
+    }
+}
