@@ -1,0 +1,8 @@
+# Mandatory Apple UI standard
+Overrides conflicting DESIGN.md and earlier all-glass card instructions. Apple HIG is authoritative; FocusClock is a visual reference only.
+Sources:
+- https://developer.apple.com/design/human-interface-guidelines/materials
+- https://developer.apple.com/documentation/TechnologyOverviews/adopting-liquid-glass
+- https://developer.apple.com/documentation/SwiftUI/Applying-Liquid-Glass-to-custom-views
+- https://developer.apple.com/documentation/TechnologyOverviews/liquid-glass
+Content layer: category grid, file rows, media, OCR results, previews and forms use ordinary semantic system backgrounds, never Liquid Glass cards. Navigation and important floating controls use native system glass. Prefer TabView, NavigationStack, adaptive iPad navigation, toolbar, sheet, Menu, ShareLink, Quick Look. Do not overlay custom glass on native bars. Use regular glass by default; clear only over rich media with contrast checks. Custom glass sparingly, GlassEffectContainer only when needed, no nested glass or gratuitous morphing. Use native scroll edge effects rather than painted gradients. Concentric shapes, optical alignment, consistent SF Symbols, semantic colors, Dynamic Type, VoiceOver, minimum 44pt targets, Reduce Motion and Reduce Transparency. Four tabs 转换/识别/文件/设置. Seven categories plain-language labels; no technical clutter. One primary action per context. System transitions first. Validate iPhone/iPad, light/dark, landscape, multitasking and accessibility on real devices; no simulator without permission. No claim of Apple certification or visual acceptance without evidence.
