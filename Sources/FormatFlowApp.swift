@@ -21,17 +21,22 @@ struct Home: View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
-                        Text("选择文件类型").font(.title2.bold())
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], spacing: 12) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
                             ForEach(FileCategory.allCases, id: \.self) { category in
                                 Button { categoryTypes = category.types; importing = true } label: {
-                                    Label(category.rawValue, systemImage: category.icon).frame(maxWidth: .infinity, minHeight: 54)
-                                }.buttonStyle(.glass)
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        Image(systemName: category.icon)
+                                            .font(.title2.weight(.medium))
+                                            .accessibilityHidden(true)
+                                        Text(category.rawValue).font(.headline)
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+                                    .padding(16)
+                                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+                                    .contentShape(RoundedRectangle(cornerRadius: 20))
+                                }.buttonStyle(.plain)
                             }
                         }
-                        Button { categoryTypes = [.item]; importing = true } label: {
-                            Label("导入文件", systemImage: "plus").frame(maxWidth: .infinity).padding()
-                        }.buttonStyle(.glassProminent)
                         if let source {
                             Text(source.lastPathComponent).font(.headline)
                             ForEach(Engine.routes(source), id: \.self) { format in
@@ -45,7 +50,14 @@ struct Home: View {
                         if let output { ShareLink(item: output) { Label("导出转换结果", systemImage: "square.and.arrow.up") }.buttonStyle(.glass) }
                         Text(message).foregroundStyle(.secondary)
                     }.padding(24).frame(maxWidth: 680).frame(maxWidth: .infinity)
-                }.navigationTitle("转换")
+                }.background(Color(uiColor: .systemGroupedBackground))
+                .navigationTitle("转换")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { categoryTypes = [.item]; importing = true } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("导入文件")
+                    }
+                }
             }.tabItem { Label("转换", systemImage: "arrow.trianglehead.clockwise.rotate.90") }
             RecognitionView { results.append($0) }.tabItem { Label("识别", systemImage: "viewfinder") }
             NavigationStack {
