@@ -9,6 +9,7 @@ import UIKit
     var body: some Scene { WindowGroup { Home() } }
 }
 struct Home: View {
+    @Namespace private var categoryTransition
     @State private var source: URL?
     @State private var categoryTypes: [UTType] = [.item]
     @State private var results: [URL] = []
@@ -23,7 +24,12 @@ struct Home: View {
                     VStack(alignment: .leading, spacing: LayoutMetrics.sectionGap) {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: LayoutMetrics.gap)], spacing: LayoutMetrics.gap) {
                             ForEach(FileCategory.allCases, id: \.self) { category in
-                                Button { categoryTypes = category.types; importing = true } label: {
+                                NavigationLink {
+                                    CategoryDetail(category: category, source: source, output: output, busy: busy, message: message, onConvert: convert) {
+                                        categoryTypes = category.types; importing = true
+                                    }
+                                    .navigationTransition(.zoom(sourceID: category.rawValue, in: categoryTransition))
+                                } label: {
                                     VStack(alignment: .leading, spacing: 12) {
                                         Image(systemName: category.icon)
                                             .font(.title2.weight(.medium))
@@ -36,6 +42,7 @@ struct Home: View {
                                     .background(Color(uiColor: .secondarySystemGroupedBackground), in: LayoutMetrics.cardShape)
                                     .contentShape(LayoutMetrics.cardShape)
                                 }.buttonStyle(.plain)
+                                .matchedTransitionSource(id: category.rawValue, in: categoryTransition)
                             }
                         }
                         if let source {
@@ -92,6 +99,47 @@ struct Home: View {
             catch { message = error.localizedDescription }
             busy = false
         }
+    }
+}
+struct CategoryDetail: View {
+    let category: FileCategory
+    let source: URL?
+    let output: URL?
+    let busy: Bool
+    let message: String
+    let onConvert: (URL, String) -> Void
+    let onImport: () -> Void
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: LayoutMetrics.sectionGap) {
+                Image(systemName: category.icon)
+                    .font(.system(size: 48, weight: .medium))
+                    .accessibilityHidden(true)
+                Button(action: onImport) {
+                    Label("导入" + category.rawValue, systemImage: "plus")
+                        .frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight)
+                }.buttonStyle(.glassProminent)
+                if let source {
+                    Text(source.lastPathComponent).font(.headline)
+                    ForEach(Engine.routes(source), id: \.self) { format in
+                        Button { onConvert(source, format) } label: {
+                            HStack { Text(format.uppercased()); Spacer(); Image(systemName: "arrow.right") }.padding()
+                        }.buttonStyle(.glass).disabled(busy)
+                    }
+                    if Engine.routes(source).isEmpty { Text("此格式暂未支持转换").foregroundStyle(.secondary) }
+                } else {
+                    Text("选择文件后即可查看支持的转换格式。").font(.subheadline).foregroundStyle(.secondary)
+                }
+                if busy { ProgressView("正在转换") }
+                if let output { ShareLink(item: output) { Label("导出转换结果", systemImage: "square.and.arrow.up") }.buttonStyle(.glass) }
+                if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+            }.padding(LayoutMetrics.pageInset)
+                .frame(maxWidth: LayoutMetrics.contentWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(category.rawValue)
+        .toolbarVisibility(.hidden, for: .tabBar)
     }
 }
 enum Engine {
