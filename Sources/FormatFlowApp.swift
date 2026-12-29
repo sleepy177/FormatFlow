@@ -9,6 +9,8 @@ import PDFKit
 }
 struct Home: View {
     @State private var source: URL?
+    @State private var categoryTypes: [UTType] = [.item]
+    @State private var results: [URL] = []
     @State private var output: URL?
     @State private var importing = false
     @State private var busy = false
@@ -18,8 +20,15 @@ struct Home: View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
-                        Text("让文件自由转换").font(.largeTitle.bold())
-                        Button { importing = true } label: {
+                        Text("选择文件类型").font(.title2.bold())
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], spacing: 12) {
+                            ForEach(FileCategory.allCases, id: \.self) { category in
+                                Button { categoryTypes = category.types; importing = true } label: {
+                                    Label(category.rawValue, systemImage: category.icon).frame(maxWidth: .infinity, minHeight: 54)
+                                }.buttonStyle(.glass)
+                            }
+                        }
+                        Button { categoryTypes = [.item]; importing = true } label: {
                             Label("导入文件", systemImage: "plus").frame(maxWidth: .infinity).padding()
                         }.buttonStyle(.glassProminent)
                         if let source {
@@ -37,6 +46,10 @@ struct Home: View {
                     }.padding(24).frame(maxWidth: 680).frame(maxWidth: .infinity)
                 }.navigationTitle("转换")
             }.tabItem { Label("转换", systemImage: "arrow.trianglehead.clockwise.rotate.90") }
+            RecognitionView { results.append($0) }.tabItem { Label("识别", systemImage: "viewfinder") }
+            NavigationStack {
+                List(results, id: \.self) { url in ShareLink(item: url) { Text(url.lastPathComponent) } }.navigationTitle("文件")
+            }.tabItem { Label("文件", systemImage: "folder") }
             NavigationStack {
                 Form {
                     Section("支持范围") {
@@ -45,7 +58,7 @@ struct Home: View {
                     Text("首版仅开放已实现的转换路径，其余格式开发中。")
                 }.navigationTitle("设置")
             }.tabItem { Label("设置", systemImage: "gearshape") }
-        }.fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+        }.fileImporter(isPresented: $importing, allowedContentTypes: categoryTypes) { result in
             do {
                 let url = try result.get()
                 let access = url.startAccessingSecurityScopedResource()
@@ -61,7 +74,7 @@ struct Home: View {
     func convert(_ url: URL, _ format: String) {
         busy = true; output = nil; message = ""
         Task {
-            do { output = try await Engine.convert(url, format); message = "转换完成" }
+            do { let converted = try await Engine.convert(url, format); output = converted; results.append(converted); message = "转换完成" }
             catch { message = error.localizedDescription }
             busy = false
         }
@@ -75,13 +88,15 @@ enum Engine {
         if ["mov","mp4","m4v"].contains(ext) { return ["mp4","mov","m4a"].filter { $0 != ext } }
         if ["wav","mp3","aac","m4a","aiff","flac"].contains(ext) { return ext == "m4a" ? [] : ["m4a"] }
         if ext == "pdf" { return ["txt"] }
-        return []
+        return StructuredEngine.routes(ext)
     }
     static func convert(_ url: URL, _ format: String) async throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let dest = folder.appendingPathComponent(url.deletingPathExtension().lastPathComponent).appendingPathExtension(format)
-        if images.contains(url.pathExtension.lowercased()) {
+        if StructuredEngine.routes(url.pathExtension.lowercased()).contains(format) {
+            try StructuredEngine.convert(url, to: dest)
+        } else if images.contains(url.pathExtension.lowercased()) {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   CGImageSourceGetCount(source) == 1,
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
