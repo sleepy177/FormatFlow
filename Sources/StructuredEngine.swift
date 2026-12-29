@@ -7,13 +7,18 @@ enum StructuredEngine {
         switch ext {
         case "csv": return ["tsv"]
         case "tsv": return ["csv"]
-        case "xlsx","ods","pptx","odp","epub","docx","odt": return ["txt"]
+        case "xlsx": return ["csv","tsv","txt"]
+        case "ods","pptx","odp","epub","docx","odt": return ["txt"]
         case "txt","md": return ["pdf"]
         default: return []
         }
     }
     static func convert(_ url: URL, to dest: URL) throws {
         let ext = url.pathExtension.lowercased()
+        if ext == "xlsx" && ["csv","tsv"].contains(dest.pathExtension) {
+            try SpreadsheetEngine.export(url, to: dest)
+            return
+        }
         if ext == "csv" || ext == "tsv" {
             let input = try String(contentsOf: url, encoding: .utf8)
             let rows = try parse(input, separator: ext == "csv" ? "," : "\t")
