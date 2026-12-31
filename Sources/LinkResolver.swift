@@ -1,0 +1,201 @@
+import Foundation
+import UniformTypeIdentifiers
+
+/// 在设备本地解析公开分享链接。不登录、不绕过 DRM。
+struct MediaCandidate {
+    let url: URL
+    var headers: [String: String] = [:]
+    var title: String = "媒体"
+}
+
+enum LinkError: LocalizedError {
+    case noLink, youtube, noMedia, streamingOnly, tooLarge
+    case http(Int)
+    var errorDescription: String? {
+        switch self {
+        case .noLink: return "没有在内容中找到链接"
+        case .youtube: return "暂不支持 YouTube 链接"
+        case .noMedia: return "没有找到可下载的视频。可能需要登录、是图文内容，或平台页面已改版。"
+        case .streamingOnly: return "此链接是分段流媒体（m3u8），暂不支持下载"
+        case .tooLarge: return "文件超过 1 GB，已取消"
+        case .http(let code): return "服务器返回错误 \(code)"
+        }
+    }
+}
+
+enum LinkResolver {
+    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    /// 从整段分享文案中提取第一个链接，并把 http 升级为 https。
+    static func firstURL(in text: String) -> URL? {
+        let pattern = #"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+"#
+        guard let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        var string = String(text[range])
+        while let last = string.last, ".,;:!?)]'".contains(last) { string.removeLast() }
+        guard var parts = URLComponents(string: string) else { return nil }
+        parts.scheme = "https"
+        return parts.url
+    }
+
+    static func matches(_ url: URL, _ domains: [String]) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        return domains.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    static func platform(of text: String) -> String {
+        guard let url = firstURL(in: text) else { return "支持哔哩哔哩、抖音、小红书和视频直链" }
+        if matches(url, ["douyin.com", "iesdouyin.com"]) { return "抖音" }
+        if matches(url, ["xiaohongshu.com", "xhslink.com"]) { return "小红书" }
+        if matches(url, ["bilibili.com", "b23.tv"]) { return "哔哩哔哩" }
+        return "网页或直链"
+    }
+
+    static func resolve(_ text: String) async throws -> MediaCandidate {
+        guard let url = firstURL(in: text) else { throw LinkError.noLink }
+        if matches(url, ["youtube.com", "youtu.be"]) { throw LinkError.youtube }
+        let page = try await load(url)
+        let final = page.url
+        if isMedia(page.mime, final) {
+            return MediaCandidate(url: final, title: final.deletingPathExtension().lastPathComponent)
+        }
+        if matches(final, ["bilibili.com"]) { return try await bilibili(final) }
+        if matches(final, ["douyin.com", "iesdouyin.com"]) { return try await douyin(final) }
+        return try webPage(page.text, base: final)
+    }
+
+    static func isMedia(_ mime: String, _ url: URL) -> Bool {
+        if ["video/", "audio/", "image/"].contains(where: { mime.hasPrefix($0) }) { return true }
+        return mime == "application/octet-stream" && ["mp4", "mov", "m4v", "m4a", "mp3"].contains(url.pathExtension.lowercased())
+    }
+
+    /// 只读取网页或 JSON 的正文；媒体文件只看响应头，留给下载器处理。
+    private static func load(_ url: URL, headers: [String: String] = [:]) async throws -> (url: URL, mime: String, text: String) {
+        var request = URLRequest(url: url)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse, let final = http.url else { throw LinkError.noMedia }
+        guard (200..<300).contains(http.statusCode) else { throw LinkError.http(http.statusCode) }
+        let mime = http.mimeType?.lowercased() ?? ""
+        guard mime.hasPrefix("text/") || mime.contains("json") else { return (final, mime, "") }
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count >= 6_000_000 { break }
+        }
+        return (final, mime, String(decoding: data, as: UTF8.self))
+    }
+
+    private static func capture(_ pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
+    }
+
+    /// 还原网页内嵌 JSON 字符串里的 \u002F 等转义。
+    private static func unescape(_ value: String) -> String {
+        let quoted = Data(("\"" + value + "\"").utf8)
+        let decoded = (try? JSONSerialization.jsonObject(with: quoted, options: .fragmentsAllowed)) as? String
+        return (decoded ?? value).replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    private static func json(_ address: String, headers: [String: String]) async throws -> [String: Any] {
+        guard let url = URL(string: address) else { throw LinkError.noMedia }
+        let page = try await load(url, headers: headers)
+        guard let object = try JSONSerialization.jsonObject(with: Data(page.text.utf8)) as? [String: Any],
+              let data = object["data"] as? [String: Any] else { throw LinkError.noMedia }
+        return data
+    }
+
+    private static func bilibili(_ url: URL) async throws -> MediaCandidate {
+        guard let id = capture(#"/video/(BV[0-9A-Za-z]{10})"#, in: url.path) else { throw LinkError.noMedia }
+        let headers = ["Referer": "https://www.bilibili.com/", "User-Agent": userAgent]
+        let info = try await json("https://api.bilibili.com/x/web-interface/view?bvid=\(id)", headers: headers)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        let number = Int(items?.first(where: { $0.name == "p" })?.value ?? "") ?? 1
+        guard let pages = info["pages"] as? [[String: Any]], !pages.isEmpty,
+              let cid = (pages[min(max(number, 1), pages.count) - 1]["cid"] as? NSNumber)?.int64Value else { throw LinkError.noMedia }
+        let play = try await json("https://api.bilibili.com/x/player/playurl?bvid=\(id)&cid=\(cid)&qn=64&fnval=1&platform=html5&high_quality=1", headers: headers)
+        guard let list = play["durl"] as? [[String: Any]], list.count == 1,
+              let address = list[0]["url"] as? String, let media = secure(address) else { throw LinkError.noMedia }
+        return MediaCandidate(url: media, headers: headers, title: info["title"] as? String ?? id)
+    }
+
+    private static func douyin(_ url: URL) async throws -> MediaCandidate {
+        guard let id = capture(#"(?:video/|modal_id=)(\d{8,})"#, in: url.absoluteString),
+              let share = URL(string: "https://www.iesdouyin.com/share/video/\(id)/") else { throw LinkError.noMedia }
+        let page = try await load(share)
+        guard let raw = capture(#""play_addr"\s*:\s*\{.*?"url_list"\s*:\s*\[\s*"([^"]+)""#, in: page.text),
+              let media = secure(unescape(raw)) else { throw LinkError.noMedia }
+        return MediaCandidate(url: media, headers: ["Referer": "https://www.douyin.com/"], title: "抖音视频 " + id)
+    }
+
+    /// 小红书和普通网页：读取页面公开声明的视频地址。
+    private static func webPage(_ html: String, base: URL) throws -> MediaCandidate {
+        let patterns = [
+            #""masterUrl"\s*:\s*"([^"]+)""#,
+            #"<meta[^>]+(?:property|name)=["']og:video(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']"#,
+            #"<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:video(?::secure_url|:url)?["']"#,
+            #"<(?:video|source)[^>]+src=["']([^"']+)["']"#
+        ]
+        let title = capture(#"<title[^>]*>([^<]+)</title>"#, in: html) ?? "网页视频"
+        for pattern in patterns {
+            guard let raw = capture(pattern, in: html),
+                  let link = URL(string: unescape(raw), relativeTo: base),
+                  let media = secure(link.absoluteString) else { continue }
+            if media.pathExtension.lowercased() == "m3u8" { throw LinkError.streamingOnly }
+            return MediaCandidate(url: media, headers: ["Referer": base.absoluteString], title: title)
+        }
+        throw LinkError.noMedia
+    }
+
+    private static func secure(_ address: String) -> URL? {
+        guard var parts = URLComponents(string: address), parts.host != nil else { return nil }
+        parts.scheme = "https"
+        return parts.url
+    }
+
+    static let sizeLimit: Int64 = 1_073_741_824
+
+    static func download(_ media: MediaCandidate, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        var request = URLRequest(url: media.url)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        media.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+        let observer = DownloadObserver(progress)
+        let temp: URL
+        let response: URLResponse
+        do { (temp, response) = try await URLSession.shared.download(for: request, delegate: observer) }
+        catch {
+            if observer.exceeded { throw LinkError.tooLarge }
+            throw error
+        }
+        guard let http = response as? HTTPURLResponse else { throw LinkError.noMedia }
+        guard (200..<300).contains(http.statusCode) else { throw LinkError.http(http.statusCode) }
+        let mime = http.mimeType?.lowercased() ?? ""
+        let final = http.url ?? media.url
+        guard isMedia(mime, final) else { throw LinkError.noMedia }
+        let ext = mime == "application/octet-stream"
+            ? final.pathExtension.lowercased()
+            : UTType(mimeType: mime)?.preferredFilenameExtension ?? final.pathExtension.lowercased()
+        let banned = CharacterSet(charactersIn: "/\\:?*\"<>|").union(.newlines)
+        let cleaned = media.title.components(separatedBy: banned).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return try Library.store(temp, name: String((cleaned.isEmpty ? "媒体" : cleaned).prefix(60)), ext: ext.isEmpty ? "mp4" : ext)
+    }
+}
+
+final class DownloadObserver: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @Sendable (Double) -> Void
+    private var observation: NSKeyValueObservation?
+    private(set) var exceeded = false
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.progress.observe(\.fractionCompleted) { [weak self, weak task] progress, _ in
+            guard let self, let task else { return }
+            if task.countOfBytesReceived > LinkResolver.sizeLimit { self.exceeded = true; task.cancel() }
+            self.report(progress.fractionCompleted)
+        }
+    }
+}

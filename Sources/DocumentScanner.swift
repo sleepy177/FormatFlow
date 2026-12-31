@@ -38,7 +38,7 @@ enum ScanEngine {
         filter.contrast = mode == .photocopy ? 2.2 : 1.1
         filter.brightness = mode == .photocopy ? 0.12 : 0
         guard let output = filter.outputImage, let cg = CIContext().createCGImage(output, from: input.extent) else { return image }
-        return UIImage(cgImage: cg)
+        return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
     }
     static func pdf(_ pages: [UIImage], mode: Mode) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("pdf")
@@ -55,13 +55,26 @@ enum ScanEngine {
         }
         return url
     }
+    private static func orientation(_ value: UIImage.Orientation) -> CGImagePropertyOrientation {
+        switch value {
+        case .up: return .up
+        case .down: return .down
+        case .left: return .left
+        case .right: return .right
+        case .upMirrored: return .upMirrored
+        case .downMirrored: return .downMirrored
+        case .leftMirrored: return .leftMirrored
+        case .rightMirrored: return .rightMirrored
+        @unknown default: return .up
+        }
+    }
     static func recognize(_ image: UIImage) throws -> String {
         guard let cg = image.cgImage else { throw Engine.Failure.unsupported }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.recognitionLanguages = ["zh-Hans", "en-US"]
-        try VNImageRequestHandler(cgImage: cg).perform([request])
+        try VNImageRequestHandler(cgImage: cg, orientation: orientation(image.imageOrientation)).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 }

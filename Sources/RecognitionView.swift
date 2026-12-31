@@ -29,6 +29,10 @@ enum FileCategory: String, CaseIterable {
         case .ebook: return ["epub"].compactMap { UTType(filenameExtension: $0) }
         }
     }
+    func accepts(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return types.contains { type.conforms(to: $0) }
+    }
 }
 struct RecognitionView: View {
     var onResult: (URL) -> Void
@@ -39,8 +43,11 @@ struct RecognitionView: View {
     @State private var recognized = ""
     @State private var link = ""
     @State private var status = ""
-    @State private var downloading = false
     @State private var downloaded: URL?
+    @State private var downloadTask: Task<Void, Never>?
+    @State private var progress = 0.0
+    @State private var preview: UIImage?
+    @State private var recognizing = false
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -58,37 +65,29 @@ struct RecognitionView: View {
                             Text("灰度").tag(ScanEngine.Mode.grayscale)
                             Text("复印件").tag(ScanEngine.Mode.photocopy)
                         }.pickerStyle(.segmented)
-                        Image(uiImage: ScanEngine.filtered(pages[0], mode: mode)).resizable().scaledToFit().frame(maxHeight: 240)
+                        if let preview { Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 240) }
                         Text("\(pages.count) 页")
                         Button {
-                            do { onResult(try ScanEngine.pdf(pages, mode: mode)); status = "已保存到文件" }
+                            do { onResult(try Library.store(try ScanEngine.pdf(pages, mode: mode), name: "扫描文稿")); status = "已保存到文件" }
                             catch { status = error.localizedDescription }
                         } label: { Text("生成 PDF").frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight) }.buttonStyle(.glass)
                         Button {
-                            do { recognized = try pages.map { try ScanEngine.recognize($0) }.joined(separator: "\n\n") }
-                            catch { status = error.localizedDescription }
-                        } label: { Text("识别文字").frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight) }.buttonStyle(.glass)
+                            let images = pages
+                            recognizing = true
+                            Task {
+                                defer { recognizing = false }
+                                do {
+                                    recognized = try await Task.detached { try images.map { try ScanEngine.recognize($0) }.joined(separator: "\n\n") }.value
+                                    status = recognized.isEmpty ? "没有识别到文字" : ""
+                                } catch { status = error.localizedDescription }
+                            }
+                        } label: { Text(recognizing ? "正在识别…" : "识别文字").frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight) }.buttonStyle(.glass).disabled(recognizing)
                     }
                     if !recognized.isEmpty {
                         Text(recognized).textSelection(.enabled)
                         ShareLink(item: recognized)
                     }
-                    Divider()
-                    Text("链接识别").font(.headline)
-                    TextField("粘贴分享链接", text: $link, axis: .vertical).textFieldStyle(.roundedBorder).autocorrectionDisabled()
-                    PasteButton(payloadType: String.self) { values in if let value = values.first { link = value } }
-                    Text(platform).foregroundStyle(.secondary)
-                    if let downloaded {
-                        ShareLink(item: downloaded)
-                        Button("保存到相册") {
-                            Task {
-                                do { try await MediaAlbum.save(downloaded); status = "已保存到相册" }
-                                catch { status = error.localizedDescription }
-                            }
-                        }.buttonStyle(.glass)
-                    }
-                    Button("保存可下载媒体") { download() }.buttonStyle(.glass).disabled(downloading || link.isEmpty)
-                    if downloading { ProgressView() }
+                    linkSection
                     Text(status).foregroundStyle(.secondary)
                 }.padding(LayoutMetrics.pageInset).frame(maxWidth: LayoutMetrics.contentWidth).frame(maxWidth: .infinity)
             }
@@ -103,40 +102,63 @@ struct RecognitionView: View {
                 case .failure(let error): status = error.localizedDescription
                 }
             }
-        }.onChange(of: photo) { _, item in
+        }.onChange(of: pages) { _, _ in updatePreview() }
+        .onChange(of: mode) { _, _ in updatePreview() }
+        .onChange(of: photo) { _, item in
+            guard item != nil else { return }
             Task {
                 if let data = try? await item?.loadTransferable(type: Data.self), let image = UIImage(data: data) {
                     pages = [image]; recognized = ""
-                }
+                } else { status = "无法读取这张照片" }
+                photo = nil
             }
         }
     }
-    var platform: String {
-        let s = link.lowercased()
-        if s.contains("douyin.com") { return "抖音" }
-        if s.contains("xiaohongshu.com") || s.contains("xhslink.com") { return "小红书" }
-        if s.contains("bilibili.com") || s.contains("b23.tv") { return "哔哩哔哩" }
-        return "支持直接媒体链接"
+    @ViewBuilder private var linkSection: some View {
+        Divider()
+        Text("链接识别").font(.headline)
+        TextField("粘贴分享链接", text: $link, axis: .vertical)
+            .textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
+        PasteButton(payloadType: String.self) { values in
+            if let value = values.first { link = value; if downloadTask == nil { download() } }
+        }
+        Text(LinkResolver.platform(of: link)).foregroundStyle(.secondary)
+        Button { download() } label: {
+            Text("下载视频").frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight)
+        }.buttonStyle(.glassProminent).disabled(downloadTask != nil || link.isEmpty)
+        if downloadTask != nil {
+            ProgressView(value: min(max(progress, 0), 1)) { Text("正在解析和下载") }
+            Button("取消", role: .cancel) { downloadTask?.cancel() }.buttonStyle(.glass)
+        }
+        if let downloaded {
+            ShareLink(item: downloaded)
+            if let type = UTType(filenameExtension: downloaded.pathExtension), type.conforms(to: .movie) || type.conforms(to: .image) {
+                Button("保存到相册") {
+                    Task {
+                        do { try await MediaAlbum.save(downloaded); status = "已保存到相册" }
+                        catch { status = error.localizedDescription }
+                    }
+                }.buttonStyle(.glass)
+            }
+        }
+    }
+    func updatePreview() {
+        preview = pages.first.map { ScanEngine.filtered($0, mode: mode) }
     }
     func download() {
-        downloading = true
-        Task {
-            defer { downloading = false }
+        let text = link
+        status = ""; downloaded = nil; progress = 0
+        downloadTask = Task {
+            defer { downloadTask = nil }
             do {
-                let detector = try NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-                guard let url = detector.firstMatch(in: link, range: NSRange(link.startIndex..., in: link))?.url, url.scheme == "https" else { throw Engine.Failure.unsupported }
-                let (temp, response) = try await URLSession.shared.download(from: url)
-                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), http.url?.scheme == "https",
-                      let mime = http.mimeType, ["image/","video/","audio/"].contains(where: { mime.hasPrefix($0) }),
-                      let ext = UTType(mimeType: mime)?.preferredFilenameExtension else {
-                    status = "此分享页未提供直接媒体下载，平台专用解析尚未接入。"; return
+                let media = try await LinkResolver.resolve(text)
+                let file = try await LinkResolver.download(media) { value in
+                    Task { @MainActor in progress = value }
                 }
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let dest = folder.appendingPathComponent("媒体").appendingPathExtension(ext)
-                try FileManager.default.moveItem(at: temp, to: dest)
-                downloaded = dest; onResult(dest); status = "已保存到文件"
-            } catch { status = error.localizedDescription }
+                downloaded = file; onResult(file); status = "已保存到文件"
+            } catch {
+                status = Task.isCancelled ? "已取消" : error.localizedDescription
+            }
         }
     }
 }

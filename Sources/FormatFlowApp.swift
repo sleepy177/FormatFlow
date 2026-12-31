@@ -12,7 +12,7 @@ struct Home: View {
     @Namespace private var categoryTransition
     @State private var source: URL?
     @State private var categoryTypes: [UTType] = [.item]
-    @State private var results: [URL] = []
+    @State private var results: [URL] = Library.list()
     @State private var output: URL?
     @State private var importing = false
     @State private var busy = false
@@ -71,9 +71,18 @@ struct Home: View {
             }
             .toolbar(.visible, for: .tabBar)
             .tabItem { Label("转换", systemImage: "arrow.trianglehead.clockwise.rotate.90") }
-            RecognitionView { results.append($0) }.tabItem { Label("识别", systemImage: "viewfinder") }
+            RecognitionView { _ in results = Library.list() }.tabItem { Label("识别", systemImage: "viewfinder") }
             NavigationStack {
-                List(results, id: \.self) { url in ShareLink(item: url) { Text(url.lastPathComponent) } }.navigationTitle("文件")
+                List {
+                    ForEach(results, id: \.self) { url in ShareLink(item: url) { Text(url.lastPathComponent) } }
+                        .onDelete { offsets in
+                            offsets.forEach { try? FileManager.default.removeItem(at: results[$0]) }
+                            results = Library.list()
+                        }
+                }
+                .overlay { if results.isEmpty { ContentUnavailableView("暂无文件", systemImage: "folder") } }
+                .onAppear { results = Library.list() }
+                .navigationTitle("文件")
             }.tabItem { Label("文件", systemImage: "folder") }
             NavigationStack {
                 Form {
@@ -99,7 +108,7 @@ struct Home: View {
     func convert(_ url: URL, _ format: String) {
         busy = true; output = nil; message = ""
         Task {
-            do { let converted = try await Engine.convert(url, format); output = converted; results.append(converted); message = "转换完成" }
+            do { let converted = try Library.store(try await Engine.convert(url, format)); output = converted; results = Library.list(); message = "转换完成" }
             catch { message = error.localizedDescription }
             busy = false
         }
@@ -113,6 +122,7 @@ struct CategoryDetail: View {
     let message: String
     let onConvert: (URL, String) -> Void
     let onImport: () -> Void
+    private var matched: URL? { source.flatMap { category.accepts($0) ? $0 : nil } }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LayoutMetrics.sectionGap) {
@@ -123,7 +133,7 @@ struct CategoryDetail: View {
                     Label("导入" + category.rawValue, systemImage: "plus")
                         .frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight)
                 }.buttonStyle(.glassProminent)
-                if let source {
+                if let source = matched {
                     Text(source.lastPathComponent).font(.headline)
                     ForEach(Engine.routes(source), id: \.self) { format in
                         Button { onConvert(source, format) } label: {
@@ -135,8 +145,10 @@ struct CategoryDetail: View {
                     Text("选择文件后即可查看支持的转换格式。").font(.subheadline).foregroundStyle(.secondary)
                 }
                 if busy { ProgressView("正在转换") }
-                if let output { ShareLink(item: output) { Label("导出转换结果", systemImage: "square.and.arrow.up") }.buttonStyle(.glass) }
-                if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+                if matched != nil {
+                    if let output { ShareLink(item: output) { Label("导出转换结果", systemImage: "square.and.arrow.up") }.buttonStyle(.glass) }
+                    if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+                }
             }.padding(LayoutMetrics.pageInset)
                 .frame(maxWidth: LayoutMetrics.contentWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)

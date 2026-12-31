@@ -20,7 +20,7 @@ enum StructuredEngine {
             return
         }
         if ext == "csv" || ext == "tsv" {
-            let input = try String(contentsOf: url, encoding: .utf8)
+            let input = try readText(url)
             let rows = try parse(input, separator: ext == "csv" ? "," : "\t")
             let sep = dest.pathExtension == "csv" ? "," : "\t"
             let result = rows.map { row in row.map { field in
@@ -33,7 +33,7 @@ enum StructuredEngine {
             return
         }
         if ext == "txt" || ext == "md" {
-            let string = try String(contentsOf: url, encoding: .utf8)
+            let string = try readText(url)
             let font = UIFont.systemFont(ofSize: 12)
             let storage = NSTextStorage(string: string, attributes: [.font: font])
             let layout = NSLayoutManager()
@@ -85,6 +85,16 @@ enum StructuredEngine {
         }
         guard !sections.isEmpty else { throw Engine.Failure.unsupported }
         try sections.joined(separator: "\n\n").write(to: dest, atomically: true, encoding: .utf8)
+    }
+    /// 兼容 UTF-8（含 BOM）、UTF-16（含 BOM）和中文常见的 GB18030。
+    static func readText(_ url: URL) throws -> String {
+        let data = try Data(contentsOf: url)
+        let gb = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        let utf16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        guard var text = utf16 ? String(data: data, encoding: .utf16)
+            : String(data: data, encoding: .utf8) ?? String(data: data, encoding: gb) else { throw Engine.Failure.unsupported }
+        if text.hasPrefix("\u{FEFF}") { text.unicodeScalars.removeFirst() }
+        return text
     }
     static func parse(_ input: String, separator: Character) throws -> [[String]] {
         var rows: [[String]] = [], row: [String] = [], field = "", quoted = false
