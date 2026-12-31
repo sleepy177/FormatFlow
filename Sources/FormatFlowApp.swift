@@ -6,7 +6,7 @@ import PDFKit
 import UIKit
 
 @main struct FormatFlowApp: App {
-    var body: some Scene { WindowGroup { Home() } }
+    var body: some Scene { WindowGroup { Home().tint(Theme.accent) } }
 }
 struct Home: View {
     @Namespace private var categoryTransition
@@ -32,7 +32,8 @@ struct Home: View {
                                 } label: {
                                     VStack(alignment: .leading, spacing: 12) {
                                         Image(systemName: category.icon)
-                                            .font(.title2.weight(.medium))
+                                            .font(.title2.weight(.semibold))
+                                            .foregroundStyle(Theme.accent)
                                             .frame(width: LayoutMetrics.iconSize, height: LayoutMetrics.iconSize, alignment: .center)
                                             .accessibilityHidden(true)
                                         Text(category.rawValue).font(.headline)
@@ -40,6 +41,7 @@ struct Home: View {
                                     .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
                                     .padding(LayoutMetrics.cardInset)
                                     .background(Color(uiColor: .secondarySystemGroupedBackground), in: LayoutMetrics.cardShape)
+                                    .overlay(LayoutMetrics.cardShape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
                                     .contentShape(LayoutMetrics.cardShape)
                                 }.buttonStyle(.plain)
                                 .matchedTransitionSource(id: category.rawValue, in: categoryTransition)
@@ -49,14 +51,14 @@ struct Home: View {
                             Text(source.lastPathComponent).font(.headline)
                             ForEach(Engine.routes(source), id: \.self) { format in
                                 Button { convert(source, format) } label: {
-                                    HStack { Text(format.uppercased()); Spacer(); Image(systemName: "arrow.right") }.padding()
-                                }.buttonStyle(.glass).disabled(busy)
+                                    HStack { Text("转为 " + format.uppercased()); Spacer(); Image(systemName: "arrow.right") }
+                                }.buttonStyle(AppButtonStyle()).disabled(busy)
                             }
-                            if Engine.routes(source).isEmpty { Text("此格式暂未支持转换").foregroundStyle(.secondary) }
+                            if Engine.routes(source).isEmpty { Text("此格式暂未支持转换") }
                         }
                         if busy { ProgressView("正在转换") }
-                        if let output { ShareLink(item: output) { Label("导出转换结果", systemImage: "square.and.arrow.up") }.buttonStyle(.glass) }
-                        Text(message).foregroundStyle(.secondary)
+                        if let output { ResultActions(files: [output]) }
+                        Text(message)
                     }.padding(LayoutMetrics.pageInset).frame(maxWidth: LayoutMetrics.contentWidth).frame(maxWidth: .infinity)
                 }
                 .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
@@ -74,7 +76,14 @@ struct Home: View {
             RecognitionView { _ in results = Library.list() }.tabItem { Label("识别", systemImage: "viewfinder") }
             NavigationStack {
                 List {
-                    ForEach(results, id: \.self) { url in ShareLink(item: url) { Text(url.lastPathComponent) } }
+                    ForEach(results, id: \.self) { url in
+                        ShareLink(item: url) { Text(url.lastPathComponent).foregroundStyle(.primary) }
+                            .contextMenu {
+                                if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .movie) || type.conforms(to: .image) {
+                                    Button("保存到相册") { Task { try? await MediaAlbum.save(url) } }
+                                }
+                            }
+                    }
                         .onDelete { offsets in
                             offsets.forEach { try? FileManager.default.removeItem(at: results[$0]) }
                             results = Library.list()
@@ -132,22 +141,22 @@ struct CategoryDetail: View {
                 Button(action: onImport) {
                     Label("导入" + category.rawValue, systemImage: "plus")
                         .frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight)
-                }.buttonStyle(.glassProminent)
+                }.buttonStyle(AppButtonStyle(prominent: true))
                 if let source = matched {
                     Text(source.lastPathComponent).font(.headline)
                     ForEach(Engine.routes(source), id: \.self) { format in
                         Button { onConvert(source, format) } label: {
-                            HStack { Text(format.uppercased()); Spacer(); Image(systemName: "arrow.right") }.padding()
-                        }.buttonStyle(.glass).disabled(busy)
+                            HStack { Text("转为 " + format.uppercased()); Spacer(); Image(systemName: "arrow.right") }
+                        }.buttonStyle(AppButtonStyle()).disabled(busy)
                     }
-                    if Engine.routes(source).isEmpty { Text("此格式暂未支持转换").foregroundStyle(.secondary) }
+                    if Engine.routes(source).isEmpty { Text("此格式暂未支持转换") }
                 } else {
-                    Text("选择文件后即可查看支持的转换格式。").font(.subheadline).foregroundStyle(.secondary)
+                    Text("选择文件后即可查看支持的转换格式。").font(.subheadline)
                 }
                 if busy { ProgressView("正在转换") }
                 if matched != nil {
-                    if let output { ShareLink(item: output) { Label("导出转换结果", systemImage: "square.and.arrow.up") }.buttonStyle(.glass) }
-                    if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+                    if let output { ResultActions(files: [output]) }
+                    if !message.isEmpty { Text(message) }
                 }
             }.padding(LayoutMetrics.pageInset)
                 .frame(maxWidth: LayoutMetrics.contentWidth, alignment: .leading)

@@ -43,7 +43,8 @@ struct RecognitionView: View {
     @State private var recognized = ""
     @State private var link = ""
     @State private var status = ""
-    @State private var downloaded: URL?
+    @State private var downloaded: [URL] = []
+    @FocusState private var editing: Bool
     @State private var downloadTask: Task<Void, Never>?
     @State private var progress = 0.0
     @State private var preview: UIImage?
@@ -55,22 +56,22 @@ struct RecognitionView: View {
                     Button {
                         if VNDocumentCameraViewController.isSupported { scanning = true }
                         else { status = "当前设备不支持文稿扫描" }
-                    } label: { Label("扫描文稿", systemImage: "doc.viewfinder").frame(maxWidth: .infinity).padding() }.buttonStyle(.glassProminent)
+                    } label: { Label("扫描文稿", systemImage: "doc.viewfinder") }.buttonStyle(AppButtonStyle(prominent: true))
                     PhotosPicker(selection: $photo, matching: .images) {
-                        Label("导入照片", systemImage: "photo").frame(maxWidth: .infinity).padding()
-                    }.buttonStyle(.glass)
+                        Label("导入照片", systemImage: "photo")
+                    }.buttonStyle(AppButtonStyle())
                     if !pages.isEmpty {
                         Picker("扫描效果", selection: $mode) {
                             Text("彩色").tag(ScanEngine.Mode.color)
                             Text("灰度").tag(ScanEngine.Mode.grayscale)
                             Text("复印件").tag(ScanEngine.Mode.photocopy)
                         }.pickerStyle(.segmented)
-                        if let preview { Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 240) }
+                        if let preview { Image(uiImage: preview).resizable().scaledToFit().clipShape(LayoutMetrics.cardShape).frame(maxWidth: .infinity, maxHeight: 240) }
                         Text("\(pages.count) 页")
                         Button {
                             do { onResult(try Library.store(try ScanEngine.pdf(pages, mode: mode), name: "扫描文稿")); status = "已保存到文件" }
                             catch { status = error.localizedDescription }
-                        } label: { Text("生成 PDF").frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight) }.buttonStyle(.glass)
+                        } label: { Text("生成 PDF") }.buttonStyle(AppButtonStyle())
                         Button {
                             let images = pages
                             recognizing = true
@@ -81,17 +82,25 @@ struct RecognitionView: View {
                                     status = recognized.isEmpty ? "没有识别到文字" : ""
                                 } catch { status = error.localizedDescription }
                             }
-                        } label: { Text(recognizing ? "正在识别…" : "识别文字").frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight) }.buttonStyle(.glass).disabled(recognizing)
+                        } label: { Text(recognizing ? "正在识别…" : "识别文字") }.buttonStyle(AppButtonStyle()).disabled(recognizing)
                     }
                     if !recognized.isEmpty {
-                        Text(recognized).textSelection(.enabled)
-                        ShareLink(item: recognized)
+                        Text(recognized).textSelection(.enabled).card()
+                        ShareLink(item: recognized) { Label("分享文字", systemImage: "square.and.arrow.up") }
+                            .buttonStyle(AppButtonStyle())
                     }
                     linkSection
-                    Text(status).foregroundStyle(.secondary)
+                    if !status.isEmpty { Text(status).font(.subheadline) }
                 }.padding(LayoutMetrics.pageInset).frame(maxWidth: LayoutMetrics.contentWidth).frame(maxWidth: .infinity)
             }
             .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button { editing = false } label: { Label("收起键盘", systemImage: "keyboard.chevron.compact.down") }
+                }
+            }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("识别")
         }.sheet(isPresented: $scanning) {
@@ -114,48 +123,55 @@ struct RecognitionView: View {
             }
         }
     }
-    @ViewBuilder private var linkSection: some View {
-        Divider()
-        Text("链接识别").font(.headline)
-        TextField("粘贴分享链接", text: $link, axis: .vertical)
-            .textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.never)
-        PasteButton(payloadType: String.self) { values in
-            if let value = values.first { link = value; if downloadTask == nil { download() } }
-        }
-        Text(LinkResolver.platform(of: link)).foregroundStyle(.secondary)
-        Button { download() } label: {
-            Text("下载视频").frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight)
-        }.buttonStyle(.glassProminent).disabled(downloadTask != nil || link.isEmpty)
-        if downloadTask != nil {
-            ProgressView(value: min(max(progress, 0), 1)) { Text("正在解析和下载") }
-            Button("取消", role: .cancel) { downloadTask?.cancel() }.buttonStyle(.glass)
-        }
-        if let downloaded {
-            ShareLink(item: downloaded)
-            if let type = UTType(filenameExtension: downloaded.pathExtension), type.conforms(to: .movie) || type.conforms(to: .image) {
-                Button("保存到相册") {
-                    Task {
-                        do { try await MediaAlbum.save(downloaded); status = "已保存到相册" }
-                        catch { status = error.localizedDescription }
-                    }
-                }.buttonStyle(.glass)
+    private var linkSection: some View {
+        VStack(alignment: .leading, spacing: LayoutMetrics.gap) {
+            Text("链接下载").font(.headline)
+            HStack(spacing: LayoutMetrics.gap) {
+                TextField("粘贴分享链接", text: $link, axis: .vertical)
+                    .lineLimit(1...4).focused($editing)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .padding(.horizontal, LayoutMetrics.cardInset).padding(.vertical, LayoutMetrics.gap)
+                    .frame(minHeight: 44)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                PasteButton(payloadType: String.self) { values in
+                    if let value = values.first { link = value; if downloadTask == nil { download() } }
+                }
+                .labelStyle(.iconOnly).buttonBorderShape(.capsule).tint(Theme.fill)
             }
-        }
+            Text(LinkResolver.platform(of: link)).font(.subheadline)
+            Button { download() } label: { Text("无水印下载") }
+                .buttonStyle(AppButtonStyle(prominent: true))
+                .disabled(downloadTask != nil || link.isEmpty)
+            if downloadTask != nil {
+                ProgressView(value: min(max(progress, 0), 1)) { Text("正在解析和下载") }
+                Button("取消", role: .cancel) { downloadTask?.cancel() }.buttonStyle(AppButtonStyle())
+            }
+            if !downloaded.isEmpty {
+                Text("已下载 \(downloaded.count) 个文件").font(.subheadline)
+                ResultActions(files: downloaded)
+            }
+        }.card()
     }
     func updatePreview() {
         preview = pages.first.map { ScanEngine.filtered($0, mode: mode) }
     }
     func download() {
         let text = link
-        status = ""; downloaded = nil; progress = 0
+        editing = false
+        status = ""; downloaded = []; progress = 0
         downloadTask = Task {
             defer { downloadTask = nil }
             do {
-                let media = try await LinkResolver.resolve(text)
-                let file = try await LinkResolver.download(media) { value in
-                    Task { @MainActor in progress = value }
+                let items = try await LinkResolver.resolve(text)
+                var watermarked = false
+                for (index, item) in items.enumerated() {
+                    let (file, marked) = try await LinkResolver.download(item) { value in
+                        Task { @MainActor in progress = (Double(index) + value) / Double(items.count) }
+                    }
+                    watermarked = watermarked || marked
+                    downloaded.append(file); onResult(file)
                 }
-                downloaded = file; onResult(file); status = "已保存到文件"
+                status = watermarked ? "已保存到文件。注意：没有取到无水印版本，这次下载的带水印。" : "已保存到文件"
             } catch {
                 status = Task.isCancelled ? "已取消" : error.localizedDescription
             }

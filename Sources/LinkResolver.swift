@@ -3,9 +3,12 @@ import UniformTypeIdentifiers
 
 /// 在设备本地解析公开分享链接。不登录、不绕过 DRM。
 struct MediaCandidate {
-    let url: URL
+    var url: URL
     var headers: [String: String] = [:]
     var title: String = "媒体"
+    var watermarked = false
+    /// 带水印的备用地址，只在无水印地址下载失败时使用。
+    var fallback: URL? = nil
 }
 
 enum LinkError: LocalizedError {
@@ -50,17 +53,18 @@ enum LinkResolver {
         return "网页或直链"
     }
 
-    static func resolve(_ text: String) async throws -> MediaCandidate {
+    static func resolve(_ text: String) async throws -> [MediaCandidate] {
         guard let url = firstURL(in: text) else { throw LinkError.noLink }
         if matches(url, ["youtube.com", "youtu.be"]) { throw LinkError.youtube }
         let page = try await load(url)
         let final = page.url
         if isMedia(page.mime, final) {
-            return MediaCandidate(url: final, title: final.deletingPathExtension().lastPathComponent)
+            return [MediaCandidate(url: final, title: final.deletingPathExtension().lastPathComponent)]
         }
-        if matches(final, ["bilibili.com"]) { return try await bilibili(final) }
+        if matches(final, ["bilibili.com"]) { return [try await bilibili(final)] }
         if matches(final, ["douyin.com", "iesdouyin.com"]) { return try await douyin(final) }
-        return try webPage(page.text, base: final)
+        if matches(final, ["xiaohongshu.com"]) { return try await xiaohongshu(final) }
+        return [try webPage(page.text, base: final)]
     }
 
     static func isMedia(_ mime: String, _ url: URL) -> Bool {
@@ -123,13 +127,78 @@ enum LinkResolver {
         return MediaCandidate(url: media, headers: headers, title: info["title"] as? String ?? id)
     }
 
-    private static func douyin(_ url: URL) async throws -> MediaCandidate {
-        guard let id = capture(#"(?:video/|modal_id=)(\d{8,})"#, in: url.absoluteString),
-              let share = URL(string: "https://www.iesdouyin.com/share/video/\(id)/") else { throw LinkError.noMedia }
+    private static func douyin(_ url: URL) async throws -> [MediaCandidate] {
+        guard let id = capture(#"(?:video/|note/|slides/|modal_id=)(\d{8,})"#, in: url.absoluteString),
+              let share = URL(string: "https://www.iesdouyin.com/share/\(url.path.contains("/note/") ? "note" : "video")/\(id)/") else { throw LinkError.noMedia }
         let page = try await load(share)
-        guard let raw = capture(#""play_addr"\s*:\s*\{.*?"url_list"\s*:\s*\[\s*"([^"]+)""#, in: page.text),
-              let media = secure(unescape(raw)) else { throw LinkError.noMedia }
-        return MediaCandidate(url: media, headers: ["Referer": "https://www.douyin.com/"], title: "抖音视频 " + id)
+        guard let raw = capture(#"(?s)window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*</script>"#, in: page.text),
+              let root = try? JSONSerialization.jsonObject(with: Data(raw.utf8)),
+              let item = find("item_list", in: root)?.first as? [String: Any] else { throw LinkError.noMedia }
+        let headers = ["Referer": "https://www.douyin.com/"]
+        let title = "抖音 " + id
+        // 图文：images[].url_list 是无水印原图。
+        if let images = item["images"] as? [[String: Any]], !images.isEmpty {
+            let list = images.compactMap { image -> MediaCandidate? in
+                guard let address = (image["url_list"] as? [String])?.first, let media = secure(address) else { return nil }
+                return MediaCandidate(url: media, headers: headers, title: title)
+            }
+            guard !list.isEmpty else { throw LinkError.noMedia }
+            return list
+        }
+        guard let video = item["video"] as? [String: Any],
+              let play = video["play_addr"] as? [String: Any],
+              let address = (play["url_list"] as? [String])?.first,
+              let original = secure(address),
+              let clean = secure(address.replacingOccurrences(of: "/playwm/", with: "/play/")) else { throw LinkError.noMedia }
+        let changed = clean != original
+        return [MediaCandidate(url: clean, headers: headers, title: title, fallback: changed ? original : nil)]
+    }
+
+    /// 在嵌套 JSON 中查找第一个指定名称的数组。
+    private static func find(_ key: String, in value: Any) -> [Any]? {
+        if let object = value as? [String: Any] {
+            if let list = object[key] as? [Any], !list.isEmpty { return list }
+            for child in object.values { if let found = find(key, in: child) { return found } }
+        } else if let list = value as? [Any] {
+            for child in list { if let found = find(key, in: child) { return found } }
+        }
+        return nil
+    }
+
+    /// 视频用 originVideoKey 取原片，图片用文件标识取原图，两者都不带平台水印。
+    private static func xiaohongshu(_ url: URL) async throws -> [MediaCandidate] {
+        let desktop = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        let page = try await load(url, headers: ["User-Agent": desktop])
+        let html = page.text
+        let headers = ["Referer": "https://www.xiaohongshu.com/"]
+        let title = capture(#"<title[^>]*>([^<]+)</title>"#, in: html) ?? "小红书"
+        if let raw = capture(#""originVideoKey"\s*:\s*"([^"]+)""#, in: html),
+           let media = URL(string: "https://sns-video-bd.xhscdn.com/" + unescape(raw)) {
+            return [MediaCandidate(url: media, headers: headers, title: title)]
+        }
+        if html.contains("\"masterUrl\"") {
+            var item = try webPage(html, base: page.url)
+            item.watermarked = true
+            return [item]
+        }
+        guard let block = capture(#"(?s)"imageList"\s*:\s*(\[.*?\])\s*,\s*"(?:video|tagList|atUserList|interactInfo|lastUpdateTime|time|user|shareInfo)""#, in: html),
+              let list = try? JSONSerialization.jsonObject(with: Data(block.replacingOccurrences(of: ":undefined", with: ":null").utf8)) as? [[String: Any]] else {
+            var item = try webPage(try await load(url).text, base: page.url)
+            item.watermarked = true
+            return [item]
+        }
+        let images = list.compactMap { image -> MediaCandidate? in
+            guard let address = (image["urlDefault"] as? String) ?? (image["url"] as? String),
+                  let source = URL(string: address) else { return nil }
+            var parts = source.pathComponents.filter { $0 != "/" }
+            // 路径前两段是日期和签名，其后才是图片标识。
+            if parts.count > 2, parts[0].count == 12, Int(parts[0]) != nil { parts.removeFirst(2) }
+            let token = parts.joined(separator: "/").components(separatedBy: "!")[0]
+            guard let media = URL(string: "https://ci.xiaohongshu.com/\(token)?imageView2/format/jpeg") else { return nil }
+            return MediaCandidate(url: media, headers: headers, title: title, fallback: secure(address))
+        }
+        guard !images.isEmpty else { throw LinkError.noMedia }
+        return images
     }
 
     /// 小红书和普通网页：读取页面公开声明的视频地址。
@@ -159,7 +228,17 @@ enum LinkResolver {
 
     static let sizeLimit: Int64 = 1_073_741_824
 
-    static func download(_ media: MediaCandidate, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    static func download(_ media: MediaCandidate, progress: @escaping @Sendable (Double) -> Void) async throws -> (URL, Bool) {
+        do { return (try await fetch(media, progress: progress), media.watermarked) }
+        catch {
+            guard !Task.isCancelled, let spare = media.fallback else { throw error }
+            var other = media
+            other.url = spare
+            return (try await fetch(other, progress: progress), true)
+        }
+    }
+
+    private static func fetch(_ media: MediaCandidate, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         var request = URLRequest(url: media.url)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         media.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
