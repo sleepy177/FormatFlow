@@ -55,7 +55,7 @@ struct Home: View {
                             Text(source.lastPathComponent).font(.headline)
                             ForEach(Engine.routes(source), id: \.self) { format in
                                 Button { selectedFormat = format } label: {
-                                    HStack { Text("转为 " + format.uppercased()); Spacer(); Image(systemName: "arrow.right") }
+                                    HStack { Text("转为 " + format.uppercased()); Spacer(); Image(systemName: selectedFormat == format ? "checkmark.circle.fill" : "circle") }
                                 }.buttonStyle(AppButtonStyle()).disabled(busy)
                             }
                             if Engine.routes(source).isEmpty { Text("此格式暂未支持转换") }
@@ -87,7 +87,7 @@ struct Home: View {
                         ShareLink(item: url) { Text(url.lastPathComponent).foregroundStyle(.primary) }
                             .contextMenu {
                                 if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .movie) || type.conforms(to: .image) {
-                                    Button("保存到相册") { Task { try? await MediaAlbum.save(url) } }
+                                    Button("保存到相册") { Task { do { try await MediaAlbum.save(url) } catch { fileError = error.localizedDescription } } }
                                 }
                             }
                     }
@@ -166,10 +166,13 @@ struct CategoryDetail: View {
                     Text(source.lastPathComponent).font(.headline)
                     ForEach(Engine.routes(source), id: \.self) { format in
                         Button { selectedFormat = format } label: {
-                            HStack { Text("转为 " + format.uppercased()); Spacer(); Image(systemName: "arrow.right") }
+                            HStack { Text("转为 " + format.uppercased()); Spacer(); Image(systemName: selectedFormat == format ? "checkmark.circle.fill" : "circle") }
                         }.buttonStyle(AppButtonStyle()).disabled(busy)
                     }
                     if Engine.routes(source).isEmpty { Text("此格式暂未支持转换") }
+                    if let selectedFormat, Engine.routes(source).contains(selectedFormat) {
+                        Button("开始转换为 " + selectedFormat.uppercased()) { onConvert(source, selectedFormat) }.buttonStyle(AppButtonStyle(prominent: true)).disabled(busy)
+                    }
                 } else {
                     Text("选择文件后即可查看支持的转换格式。").font(.subheadline)
                 }
