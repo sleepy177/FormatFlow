@@ -98,7 +98,17 @@ struct RecognitionView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button { editing = false } label: { Label("收起键盘", systemImage: "keyboard.chevron.compact.down") }
+                    Button {
+                        editing = false
+                    } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .tint(.primary)
+                    .accessibilityLabel("收起键盘")
                 }
             }
             .background(Color(uiColor: .systemGroupedBackground))
