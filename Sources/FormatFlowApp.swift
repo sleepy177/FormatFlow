@@ -84,12 +84,20 @@ struct Home: View {
             NavigationStack {
                 List {
                     ForEach(results, id: \.self) { url in
-                        ShareLink(item: url) { Text(url.lastPathComponent).foregroundStyle(.primary) }
-                            .contextMenu {
-                                if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .movie) || type.conforms(to: .image) {
-                                    Button("保存到相册") { Task { do { try await MediaAlbum.save(url) } catch { fileError = error.localizedDescription } } }
-                                }
+                        HStack(spacing: LayoutMetrics.gap) {
+                            Text(url.lastPathComponent)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if MediaAlbum.isMedia(url) {
+                                AlbumSaveButton(files: [url], compact: true)
                             }
+                            ShareLink(item: url) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("分享或导出")
+                        }
                     }
                         .onDelete { offsets in
                             pendingDeletion = offsets.map { results[$0] }
