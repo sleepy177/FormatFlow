@@ -11,6 +11,10 @@ import UIKit
 struct Home: View {
     @Namespace private var categoryTransition
     @State private var source: URL?
+    @State private var selectedFormat: String?
+    @State private var pendingDeletion: [URL] = []
+    @State private var fileError: String?
+    @State private var confirmingDeletion = false
     @State private var categoryTypes: [UTType] = [.item]
     @State private var results: [URL] = Library.list()
     @State private var output: URL?
@@ -26,7 +30,7 @@ struct Home: View {
                             ForEach(FileCategory.allCases, id: \.self) { category in
                                 NavigationLink {
                                     CategoryDetail(category: category, source: source, output: output, busy: busy, message: message, onConvert: convert) {
-                                        categoryTypes = category.types; importing = true
+                                        guard !busy else { return }; categoryTypes = category.types; importing = true
                                     }
                                     .navigationTransition(.zoom(sourceID: category.rawValue, in: categoryTransition))
                                 } label: {
@@ -50,11 +54,14 @@ struct Home: View {
                         if let source {
                             Text(source.lastPathComponent).font(.headline)
                             ForEach(Engine.routes(source), id: \.self) { format in
-                                Button { convert(source, format) } label: {
+                                Button { selectedFormat = format } label: {
                                     HStack { Text("转为 " + format.uppercased()); Spacer(); Image(systemName: "arrow.right") }
                                 }.buttonStyle(AppButtonStyle()).disabled(busy)
                             }
                             if Engine.routes(source).isEmpty { Text("此格式暂未支持转换") }
+                    if let selectedFormat, Engine.routes(source).contains(selectedFormat) {
+                        Button("开始转换为 " + selectedFormat.uppercased()) { convert(source, selectedFormat) }.buttonStyle(AppButtonStyle(prominent: true)).disabled(busy)
+                    }
                         }
                         if busy { ProgressView("正在转换") }
                         if let output { ResultActions(files: [output]) }
@@ -67,7 +74,7 @@ struct Home: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { categoryTypes = [.item]; importing = true } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("导入文件")
+                            .accessibilityLabel("导入文件").disabled(busy)
                     }
                 }
             }
@@ -85,13 +92,24 @@ struct Home: View {
                             }
                     }
                         .onDelete { offsets in
-                            offsets.forEach { try? FileManager.default.removeItem(at: results[$0]) }
-                            results = Library.list()
+                            pendingDeletion = offsets.map { results[$0] }
+                            confirmingDeletion = true
                         }
                 }
                 .overlay { if results.isEmpty { ContentUnavailableView("暂无文件", systemImage: "folder") } }
                 .onAppear { results = Library.list() }
                 .navigationTitle("文件")
+                .confirmationDialog("删除所选文件？", isPresented: $confirmingDeletion, titleVisibility: .visible) {
+                    Button("删除", role: .destructive) {
+                        for url in pendingDeletion {
+                            do { try FileManager.default.removeItem(at: url); if output == url { output = nil } }
+                            catch { fileError = error.localizedDescription }
+                        }
+                        pendingDeletion = []; results = Library.list()
+                    }
+                    Button("取消", role: .cancel) { pendingDeletion = [] }
+                }
+                .alert("文件操作失败", isPresented: Binding(get: { fileError != nil }, set: { if !$0 { fileError = nil } })) { Button("确定") { fileError = nil } } message: { Text(fileError ?? "") }
             }.tabItem { Label("文件", systemImage: "folder") }
             NavigationStack {
                 Form {
@@ -110,11 +128,12 @@ struct Home: View {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let local = folder.appendingPathComponent(url.lastPathComponent)
                 try FileManager.default.copyItem(at: url, to: local)
-                source = local; output = nil; message = ""
-            } catch { message = error.localizedDescription }
+                source = local; output = nil; selectedFormat = nil; message = ""
+            } catch { if (error as NSError).code != NSUserCancelledError { message = error.localizedDescription } }
         }
     }
     func convert(_ url: URL, _ format: String) {
+        guard !busy, source == url, Engine.routes(url).contains(format) else { return }
         busy = true; output = nil; message = ""
         Task {
             do { let converted = try Library.store(try await Engine.convert(url, format)); output = converted; results = Library.list(); message = "转换完成" }
@@ -131,6 +150,7 @@ struct CategoryDetail: View {
     let message: String
     let onConvert: (URL, String) -> Void
     let onImport: () -> Void
+    @State private var selectedFormat: String?
     private var matched: URL? { source.flatMap { category.accepts($0) ? $0 : nil } }
     var body: some View {
         ScrollView {
@@ -141,11 +161,11 @@ struct CategoryDetail: View {
                 Button(action: onImport) {
                     Label("导入" + category.rawValue, systemImage: "plus")
                         .frame(maxWidth: .infinity, minHeight: LayoutMetrics.controlHeight)
-                }.buttonStyle(AppButtonStyle(prominent: true))
+                }.buttonStyle(AppButtonStyle(prominent: true)).disabled(busy)
                 if let source = matched {
                     Text(source.lastPathComponent).font(.headline)
                     ForEach(Engine.routes(source), id: \.self) { format in
-                        Button { onConvert(source, format) } label: {
+                        Button { selectedFormat = format } label: {
                             HStack { Text("转为 " + format.uppercased()); Spacer(); Image(systemName: "arrow.right") }
                         }.buttonStyle(AppButtonStyle()).disabled(busy)
                     }
@@ -164,6 +184,8 @@ struct CategoryDetail: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(category.rawValue)
+        .onChange(of: source) { _, _ in selectedFormat = nil }
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         // Keep the tab bar managed by the parent TabView; hiding it here caused
         // visibility state to leak after popping the zoom destination.
     }
