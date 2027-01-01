@@ -96,6 +96,7 @@ struct Home: View {
                             confirmingDeletion = true
                         }
                 }
+                .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
                 .overlay { if results.isEmpty { ContentUnavailableView("暂无文件", systemImage: "folder") } }
                 .onAppear { results = Library.list() }
                 .navigationTitle("文件")
@@ -117,7 +118,9 @@ struct Home: View {
                         ForEach(["图片","视频","音频","文档","表格","演示文稿","电子书"], id: \.self) { Text($0) }
                     }
                     Text("首版仅开放已实现的转换路径，其余格式开发中。")
-                }.navigationTitle("设置")
+                }
+                .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+                .navigationTitle("设置")
             }.tabItem { Label("设置", systemImage: "gearshape") }
         }.fileImporter(isPresented: $importing, allowedContentTypes: categoryTypes) { result in
             do {
