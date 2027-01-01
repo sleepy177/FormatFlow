@@ -50,32 +50,67 @@ extension View {
 /// 结果文件的分享与保存到相册。
 struct ResultActions: View {
     let files: [URL]
-    @State private var note = ""
-    @State private var saving = false
-    private var media: [URL] {
-        files.filter { url in
-            guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-            return type.conforms(to: .movie) || type.conforms(to: .image)
-        }
-    }
+    private var media: [URL] { files.filter(MediaAlbum.isMedia) }
     var body: some View {
         VStack(spacing: LayoutMetrics.gap) {
             if !media.isEmpty {
-                Button(saving ? "正在保存…" : "保存到相册") {
-                    saving = true
-                    Task {
-                        defer { saving = false }
-                        do {
-                            for url in media { try await MediaAlbum.save(url) }
-                            note = "已保存到相册"
-                        } catch { note = error.localizedDescription }
-                    }
-                }.buttonStyle(AppButtonStyle(prominent: true)).disabled(saving)
+                AlbumSaveButton(files: media, compact: false)
             }
             ShareLink(items: files) { Label("分享或导出", systemImage: "square.and.arrow.up") }
                 .buttonStyle(AppButtonStyle())
-            if !note.isEmpty { Text(note).font(.subheadline) }
         }
-        .onChange(of: files) { _, _ in note = "" }
+    }
+}
+
+struct AlbumSaveButton: View {
+    let files: [URL]
+    let compact: Bool
+    @State private var saving = false
+    @State private var saved = false
+    @State private var feedback = 0
+    @State private var failure: String?
+    @State private var denied = false
+    @Environment(\.openURL) private var openURL
+    var body: some View {
+        Button {
+            guard !saving else { return }
+            saving = true
+            saved = false
+            Task {
+                defer { saving = false }
+                var count = 0
+                do {
+                    for url in files { try await MediaAlbum.save(url); count += 1 }
+                    saved = true
+                    feedback += 1
+                } catch {
+                    denied = error is MediaAlbum.Denied
+                    failure = (count > 0 ? "已保存 \\(count) 个文件。 " : "") + error.localizedDescription
+                }
+            }
+        } label: {
+            if saving { ProgressView().frame(minWidth: 44, minHeight: 44) }
+            else if compact {
+                Image(systemName: saved ? "checkmark" : "square.and.arrow.down")
+                    .frame(minWidth: 44, minHeight: 44)
+            } else {
+                Label(saved ? "已保存到相册" : "保存到相册", systemImage: saved ? "checkmark" : "square.and.arrow.down")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .disabled(saving || saved)
+        .accessibilityLabel(saved ? "已保存到相册" : "保存到相册")
+        .sensoryFeedback(.success, trigger: feedback)
+        .onChange(of: files) { _, _ in saved = false }
+        .alert("保存失败", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            if denied {
+                Button("前往设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+            }
+            Button("确定", role: .cancel) { failure = nil }
+        } message: { Text(failure ?? "") }
     }
 }
