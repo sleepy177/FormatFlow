@@ -56,10 +56,10 @@ struct RecognitionView: View {
                     Button {
                         if VNDocumentCameraViewController.isSupported { scanning = true }
                         else { status = "当前设备不支持文稿扫描" }
-                    } label: { Label("扫描文稿", systemImage: "doc.viewfinder") }.buttonStyle(AppButtonStyle(prominent: true))
+                    } label: { Label("扫描文稿", systemImage: "doc.viewfinder") }.buttonStyle(AppButtonStyle(prominent: true)).disabled(recognizing)
                     PhotosPicker(selection: $photo, matching: .images) {
                         Label("导入照片", systemImage: "photo")
-                    }.buttonStyle(AppButtonStyle())
+                    }.buttonStyle(AppButtonStyle()).disabled(recognizing)
                     if !pages.isEmpty {
                         Picker("扫描效果", selection: $mode) {
                             Text("彩色").tag(ScanEngine.Mode.color)
@@ -134,14 +134,14 @@ struct RecognitionView: View {
                     .frame(minHeight: 44)
                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 PasteButton(payloadType: String.self) { values in
-                    if let value = values.first { link = value; if downloadTask == nil { download() } }
+                    if let value = values.first { link = value; status = "" }
                 }
-                .labelStyle(.iconOnly).buttonBorderShape(.capsule).tint(Theme.fill)
+                .labelStyle(.iconOnly).buttonBorderShape(.capsule).tint(Theme.fill).disabled(downloadTask != nil)
             }
             Text(LinkResolver.platform(of: link)).font(.subheadline)
-            Button { download() } label: { Text("无水印下载") }
+            Button { download() } label: { Text("解析并下载") }
                 .buttonStyle(AppButtonStyle(prominent: true))
-                .disabled(downloadTask != nil || link.isEmpty)
+                .disabled(downloadTask != nil || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if downloadTask != nil {
                 ProgressView(value: min(max(progress, 0), 1)) { Text("正在解析和下载") }
                 Button("取消", role: .cancel) { downloadTask?.cancel() }.buttonStyle(AppButtonStyle())
